@@ -5,6 +5,45 @@ would otherwise have lived in commit bodies (commit messages are kept to a
 single subject line). Hashes are the post-rewrite short hashes on the branch
 named in the heading.
 
+## 2026-11-25 -- shape shadows on Cairo, Quartz 2D and Direct2D (develop)
+
+**TL;DR:** The shadow under a filled rect, rounded rect or circle is now
+computed from the shape on Cairo, Quartz 2D and Direct2D, as PR #34 does on
+Skia (issue #35). At scale 1, a scene of 150 shadowed shapes draws in 2 to
+6 ms a frame instead of 14 to 67, within a level of a true Gaussian.
+
+- `b4fc91c`, `3d4d135` A shared core (`artist/detail/analytic_shadow.hpp`)
+  gives the blurred coverage of the shape in closed form, cut into a mask
+  per corner, one line across each side and a plain middle, with the masks
+  cached. It applies to a path that is one such shape, upright or turned a
+  quarter, filled with one alpha all over, source-over, with no blur
+  style; anything else keeps the previous path. Cairo draws the corners
+  through A8 masks and stretches each side's line: a gradient there goes
+  through pixman's slow general path. A cairo-quartz window cannot
+  composite an A8 mask, so a surface that is not an image gets colored
+  bitmaps. Under an opaque fill, what the shape hides is not drawn. 150
+  shapes: 13.9 to 2.4 ms at scale 1, 44.3 to 4.6 at scale 2.
+- `f7491b1` Quartz 2D draws each piece as a cached image in the shadow's
+  color, pixel for pixel, the sides as tiles, and fills the shape with
+  Quartz's own shadow off. `CGContextSetShadow` cost 0.4 to 2 ms a shape.
+  150 shapes: 66.9 to 2.7 ms at scale 1, 413 to 5.2 at scale 2.
+- `1792971` Direct2D draws the masks as A8 bitmaps through
+  `FillOpacityMask`, kept per device. 150 shapes at scale 1: 41.9 to
+  1.9 ms on a GPU window target, 50.0 to 6.2 on an offscreen image, which
+  is software. Its shadow effect was 3 to 28 levels off a true Gaussian,
+  the most at small blurs, so those look slightly different now.
+- `b06b4a0` The new rendering test (`test/shadow_test.cpp`) holds a shape's
+  shadow to that of the same outline built from segments. On the Direct2D
+  CI runner one pixel differed on a circle's antialiased fill edge:
+  Direct2D draws its circle primitive and a circle built from arcs
+  slightly differently. The test now strokes the same outline over the
+  fill's edge in both images, so only the shadows are compared.
+
+Verified on macOS arm64 (Cairo, Quartz 2D, Skia) and Windows 10 x64
+(Direct2D): the suites pass with all 23 goldens unchanged, and CI is green
+on `b06b4a0`. The Mac timings were taken with the machine in use. Cairo
+was not timed on Linux or Windows.
+
 ## 2026-10-27 -- 1.0.2 hotfix (develop; released as tag v1.0.2)
 
 **TL;DR:** The Direct2D shadow offscreen is sized to the shape, not the
