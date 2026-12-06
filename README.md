@@ -18,7 +18,7 @@ dealing with text layout and mechanisms for text editing, fonts and font
 management, path creation and manipulation, and image capture and offscreen
 graphics.
 
-> **Status:** `master` tracks the latest stable release (currently v1.0.2). The next release, **v1.1**, is developed on `develop`, where the docs stay in sync as changes land. See [NEWS.md](NEWS.md) for what is new in each release.
+> **Status:** `master` tracks the latest stable release (currently v1.0.2). The next release, **v1.1**, is in beta on `develop` (v1.1.0-beta.1), where the docs stay in sync as changes land. See [NEWS.md](NEWS.md) for what is new in each release.
 
 ## Backends
 
@@ -36,18 +36,18 @@ With no backend option set, CMake uses the platform's native backend.
 Enabling one backend automatically disables the others. The recording
 backend draws nothing: it keeps a journal of the drawing calls, for tests.
 
-[Setup and Installation](https://cycfi.github.io/artist/artist/v1.0/setup.html) covers building with each backend:
+[Setup and Installation](https://cycfi.github.io/artist/artist/v1.1/setup.html) covers building with each backend:
 the prebuilt Skia and Cairo bundles, building them from source with vcpkg,
 and the Cairo backend's
-[supported platforms and known limitations](https://cycfi.github.io/artist/artist/v1.0/setup.html#_cairo_supported_platforms_and_known_limitations).
+[supported platforms and known limitations](https://cycfi.github.io/artist/artist/v1.1/setup.html#_cairo_supported_platforms_and_known_limitations).
 
 ## Documentation
 
-**[Artist 2D Canvas Library](https://cycfi.github.io/artist/artist/v1.0/index.html)**<br>
-&nbsp;&nbsp;&nbsp;&nbsp;[Gallery](https://cycfi.github.io/artist/artist/v1.0/gallery.html)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;[Setup and Installation](https://cycfi.github.io/artist/artist/v1.0/setup.html)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;[Backends](https://cycfi.github.io/artist/artist/v1.0/backends.html)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;[Reference](https://cycfi.github.io/artist/artist/v1.0/reference.html)
+**[Artist 2D Canvas Library](https://cycfi.github.io/artist/artist/v1.1/index.html)**<br>
+&nbsp;&nbsp;&nbsp;&nbsp;[Gallery](https://cycfi.github.io/artist/artist/v1.1/gallery.html)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;[Setup and Installation](https://cycfi.github.io/artist/artist/v1.1/setup.html)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;[Backends](https://cycfi.github.io/artist/artist/v1.1/backends.html)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;[Reference](https://cycfi.github.io/artist/artist/v1.1/reference.html)
 
 ## <a name="jdeguzman"></a>The Author
 

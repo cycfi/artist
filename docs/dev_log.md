@@ -5,6 +5,21 @@ would otherwise have lived in commit bodies (commit messages are kept to a
 single subject line). Hashes are the post-rewrite short hashes on the branch
 named in the heading.
 
+## 2026-12-07 -- 1.1 beta 1 (develop; tagged v1.1.0-beta.1)
+
+**TL;DR:** develop becomes the 1.1 beta: the docs publish at `/v1.1/`,
+labelled `v1.1-beta.1`, and NEWS.md has the release's entry. Master stays
+on 1.0.2 until 1.1.0.
+
+- Per the release procedure: `docs/antora.yml` goes to `version: v1.1` with
+  `prerelease: -beta.1`, the README's doc links move from `/v1.0/` to
+  `/v1.1/`, and its status line says 1.1 is in beta.
+- NEWS.md's entry was written from `git diff v1.0.2 develop` over the
+  public headers and CMake. No public API is new (the shadow core is under
+  `artist/detail/`), so nothing is flagged unstable. The shadows' slightly
+  different pixels are listed as changes in results.
+- Issue #35 is closed.
+
 ## 2026-11-25 -- shape shadows on Cairo, Quartz 2D and Direct2D (develop)
 
 **TL;DR:** The shadow under a filled rect, rounded rect or circle is now

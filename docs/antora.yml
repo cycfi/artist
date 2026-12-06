@@ -1,7 +1,7 @@
 name: artist
 title: Artist 2D Canvas Library
-version: v1.1-dev
-prerelease: true
+version: v1.1
+prerelease: -beta.1
 start_page: index.adoc
 asciidoc:
   attributes:
