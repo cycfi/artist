@@ -229,7 +229,7 @@ jobs:
         # arm64-linux golden established first (see cycfi_ai_dev TODO). The
         # arm64-linux Skia ABI is still cached (cycfi/elements seeds it).
         - name: "macOS Clang arm64"
-          os: macos-latest
+          os: macos-15
           cc: clang
           cxx: clang++
           triplet: arm64-osx
@@ -447,12 +447,12 @@ jobs:
         - os: ubuntu-22.04-arm
           triplet: arm64-linux
           pkg_config_path: "/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
-        - os: macos-latest
+        - os: macos-15
           triplet: arm64-osx
           pkg_config_path: "/opt/homebrew/lib/pkgconfig"
         # Cross-built on the arm runner, for Intel Macs and for Rosetta
         # builds on Apple silicon.
-        - os: macos-latest
+        - os: macos-15
           triplet: x64-osx
           pkg_config_path: "/opt/homebrew/lib/pkgconfig"
     steps:
@@ -633,11 +633,11 @@ jobs:
           triplet: x64-windows-static
         - os: windows-11-arm
           triplet: arm64-windows
-        - os: macos-latest
+        - os: macos-15
           triplet: arm64-osx
         # Cross-built on the arm runner, for Intel Macs and for Rosetta
         # builds on Apple silicon.
-        - os: macos-latest
+        - os: macos-15
           triplet: x64-osx
     steps:
     - name: Checkout
@@ -772,7 +772,7 @@ jobs:
           cc: cl
           cxx: cl
         - name: "macOS Clang"
-          os: macos-latest
+          os: macos-15
           cc: clang
           cxx: clang++
         - name: "Ubuntu GCC"
@@ -949,7 +949,7 @@ jobs:
       github.event_name != 'workflow_dispatch' ||
       inputs.job == 'all' ||
       inputs.job == 'quartz2d'
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
     - name: Checkout
       uses: actions/checkout@v4

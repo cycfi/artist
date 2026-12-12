@@ -40,15 +40,15 @@ jobs:
         config:
         # --- AddressSanitizer + UndefinedBehaviorSanitizer (UBSan alone on Skia) ---
         - name: "ASan macOS Quartz 2D"
-          os: macos-latest
+          os: macos-15
           sanitizer: address
           cmake: -DARTIST_QUARTZ_2D=ON
         - name: "UBSan macOS Skia"
-          os: macos-latest
+          os: macos-15
           sanitizer: undefined
           cmake: -DARTIST_SKIA=ON
         - name: "ASan macOS Cairo"
-          os: macos-latest
+          os: macos-15
           sanitizer: address
           cmake: -DARTIST_CAIRO=ON
         - name: "ASan Windows Direct2D"
@@ -69,15 +69,15 @@ jobs:
           cmake: -DARTIST_SKIA=ON
         # --- ThreadSanitizer ---
         - name: "TSan macOS Quartz 2D"
-          os: macos-latest
+          os: macos-15
           sanitizer: thread
           cmake: -DARTIST_QUARTZ_2D=ON
         - name: "TSan macOS Skia"
-          os: macos-latest
+          os: macos-15
           sanitizer: thread
           cmake: -DARTIST_SKIA=ON
         - name: "TSan macOS Cairo"
-          os: macos-latest
+          os: macos-15
           sanitizer: thread
           cmake: -DARTIST_CAIRO=ON
         - name: "TSan Linux Cairo"
