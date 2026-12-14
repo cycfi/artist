@@ -3,7 +3,7 @@
 High-level, user-facing changes only. For the day-to-day detail, see
 `docs/dev_log.md`.
 
-## v1.1.0 (beta 1, on `develop`)
+## v1.1.0 (beta 2, on `develop`)
 
 **Fast shadows on every backend.** The shadow under a filled rect, rounded
 rect or circle is computed from the shape itself instead of blurring its
