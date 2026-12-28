@@ -5,6 +5,25 @@ would otherwise have lived in commit bodies (commit messages are kept to a
 single subject line). Hashes are the post-rewrite short hashes on the branch
 named in the heading.
 
+## 2026-12-28 -- prebuilt bundle downloads retry (develop)
+
+**TL;DR:** A prebuilt Skia or Cairo bundle download that breaks off, or
+arrives failing its checksum, is tried again, up to 3 times, instead of
+failing the configure. Found when one job of Elements' scheduled Sanitize
+run lost the Skia bundle 3 s into its download (KB artist bug B1).
+
+- `cmake/PrebuiltBundle.cmake`: `_artist_download` retries a transfer that
+  fails on the way (a dropped connection, a partial file), 2 s apart. An
+  HTTP error, such as a missing pointer file, is an answer and is not
+  retried. A bundle that fails its checksum is fetched again.
+- The older `.sha256` is asked for only when the server answered without a
+  usable pointer, so an offline configure checks once, about 4 s, before it
+  uses the local copy.
+- Tested against a local server that cuts the first transfer off at 5%,
+  corrupts the first bundle, has no pointer, or always cuts off; offline
+  with and without a local copy; and a fresh fetch of the real arm64-osx
+  Cairo bundle.
+
 ## 2026-12-07 -- 1.1 beta 1 (develop; tagged v1.1.0-beta.1)
 
 **TL;DR:** develop becomes the 1.1 beta: the docs publish at `/v1.1/`,

@@ -23,6 +23,23 @@
 # replaces the local copy. When the server cannot be reached, the local copy
 # is used as is.
 
+# Download <url> to <dest>, trying up to 3 times, 2 s apart, when the
+# transfer fails on the way (a dropped connection, a partial file). An HTTP
+# error, such as a missing file, is an answer and is not retried. <status>
+# gets file(DOWNLOAD)'s STATUS of the last try.
+function(_artist_download url dest status)
+  foreach(_try RANGE 1 3)
+    file(DOWNLOAD "${url}" "${dest}" STATUS _st ${ARGN})
+    list(GET _st 0 _code)
+    if(_code EQUAL 0 OR _code EQUAL 22 OR _try EQUAL 3)
+      break()
+    endif()
+    message(STATUS "Artist: download of ${url} failed (${_st}); retrying")
+    execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 2)
+  endforeach()
+  set(${status} "${_st}" PARENT_SCOPE)
+endfunction()
+
 function(artist_fetch_bundle)
   cmake_parse_arguments(_b ""
     "NAME;URL;VERSION;TRIPLET;CACHE_NAME;MARKER;HELP;OUT_DIR;CACHE_DIR" "" ${ARGN})
@@ -58,7 +75,7 @@ function(artist_fetch_bundle)
 
   set(_file "")
   set(_sha "")
-  file(DOWNLOAD "${_base_url}/${_triplet}.current" "${_fetched}" STATUS _st TIMEOUT 30)
+  _artist_download("${_base_url}/${_triplet}.current" "${_fetched}" _st TIMEOUT 30)
   list(GET _st 0 _code)
   if(_code EQUAL 0)
     file(READ "${_fetched}" _pointer)
@@ -68,8 +85,11 @@ function(artist_fetch_bundle)
       set(_sha "${CMAKE_MATCH_2}")
     endif()
   endif()
-  if(NOT _sha)
-    file(DOWNLOAD "${_base_url}/${_triplet}.tar.zst.sha256" "${_fetched}" STATUS _st TIMEOUT 30)
+  # The older .sha256 is asked for only when the server answered without a
+  # usable pointer; a server that cannot be reached would not answer it
+  # either.
+  if(NOT _sha AND (_code EQUAL 0 OR _code EQUAL 22))
+    _artist_download("${_base_url}/${_triplet}.tar.zst.sha256" "${_fetched}" _st TIMEOUT 30)
     list(GET _st 0 _code)
     if(_code EQUAL 0)
       file(READ "${_fetched}" _sha)
@@ -82,7 +102,7 @@ function(artist_fetch_bundle)
   if(NOT _sha AND NOT EXISTS "${_marker}")
     message(FATAL_ERROR
       "Artist: no prebuilt ${_what} bundle for ${_triplet}@${_ver} "
-      "(${_base_url}/${_triplet}.tar.zst.sha256: ${_st}). ${_help}")
+      "(${_base_url}: ${_st}). ${_help}")
   elseif(NOT _sha)
     message(STATUS "Artist: cannot check prebuilt ${_what} ${_triplet}@${_ver} "
       "for updates (${_st}); using the local copy")
@@ -101,15 +121,25 @@ function(artist_fetch_bundle)
     message(STATUS "Artist: downloading prebuilt ${_what} ${_triplet}@${_ver} …")
     # Verified by hand: a failed EXPECTED_HASH raises a CMake error, which
     # would fail the configure even when the local copy is kept.
-    file(DOWNLOAD "${_base_url}/${_file}" "${_tar}" STATUS _dlst SHOW_PROGRESS)
-    list(GET _dlst 0 _dlcode)
-    if(_dlcode EQUAL 0)
-      file(SHA256 "${_tar}" _got)
-      if(NOT _got STREQUAL _sha)
-        set(_dlcode 1)
-        set(_dlst "sha256 ${_got}, expected ${_sha}")
+    # _artist_download retries a transfer that breaks off; a bundle that
+    # arrives whole but fails its checksum is fetched again, up to 3 times.
+    foreach(_try RANGE 1 3)
+      _artist_download("${_base_url}/${_file}" "${_tar}" _dlst SHOW_PROGRESS)
+      list(GET _dlst 0 _dlcode)
+      if(NOT _dlcode EQUAL 0)
+        break()
       endif()
-    endif()
+      file(SHA256 "${_tar}" _got)
+      if(_got STREQUAL _sha)
+        break()
+      endif()
+      set(_dlcode 1)
+      set(_dlst "sha256 ${_got}, expected ${_sha}")
+      if(_try LESS 3)
+        message(STATUS "Artist: prebuilt ${_what} ${_triplet}@${_ver} failed its checksum; retrying")
+        file(REMOVE "${_tar}")
+      endif()
+    endforeach()
     if(NOT _dlcode EQUAL 0)
       file(REMOVE "${_tar}")
       if(EXISTS "${_marker}")
