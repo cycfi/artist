@@ -35,8 +35,11 @@ endif()
 # Ensure presence of Git submodules (when not using a source tarball)
 if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
    find_package(Git REQUIRED)
+   # A submodule is fetched only if it is not checked out yet (it has no
+   # .git). libunibreak has no CMakeLists.txt to look for, and updating a
+   # submodule that is there would undo a move of it not yet committed.
    function(git_submodule_check dir)
-      if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${dir}/CMakeLists.txt")
+      if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${dir}/.git")
          execute_process(COMMAND ${GIT_EXECUTABLE} submodule update --init --recursive -- ${dir}
             WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
             COMMAND_ERROR_IS_FATAL ANY)
