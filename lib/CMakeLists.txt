@@ -10,6 +10,7 @@ if (POLICY CMP0135)
 endif()
 
 add_library(libunibreak
+   external/libunibreak/src/eastasianwidthdef.c
    external/libunibreak/src/emojidef.c
    external/libunibreak/src/graphemebreak.c
    external/libunibreak/src/linebreak.c
