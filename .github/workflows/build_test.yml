@@ -228,12 +228,23 @@ jobs:
         # build + R2 restore work, but one rendering-tolerance test needs an
         # arm64-linux golden established first (see cycfi_ai_dev TODO). The
         # arm64-linux Skia ABI is still cached (cycfi/elements seeds it).
-        - name: "macOS Clang arm64"
+        - name: "macOS Clang"
           os: macos-15
           cc: clang
           cxx: clang++
           triplet: arm64-osx
           pkg_config_path: "/opt/homebrew/lib/pkgconfig"
+        exclude:
+        # A Mac runs this nightly for develop (local_macos.py). A pull
+        # request's, or one started by hand, stays here. The whole entry is
+        # given, so that it matches.
+        - config:
+            name: ${{ github.event_name == 'push' && 'macOS Clang' || 'none' }}
+            os: macos-15
+            cc: clang
+            cxx: clang++
+            triplet: arm64-osx
+            pkg_config_path: "/opt/homebrew/lib/pkgconfig"
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -455,6 +466,17 @@ jobs:
         - os: macos-15
           triplet: x64-osx
           pkg_config_path: "/opt/homebrew/lib/pkgconfig"
+        exclude:
+        # GitHub is short of macOS runners: the macOS bundles are built only
+        # when started by hand.
+        - config:
+            os: ${{ github.event_name != 'workflow_dispatch' && 'macos-15' || 'none' }}
+            triplet: arm64-osx
+            pkg_config_path: "/opt/homebrew/lib/pkgconfig"
+        - config:
+            os: ${{ github.event_name != 'workflow_dispatch' && 'macos-15' || 'none' }}
+            triplet: x64-osx
+            pkg_config_path: "/opt/homebrew/lib/pkgconfig"
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -639,6 +661,15 @@ jobs:
         # builds on Apple silicon.
         - os: macos-15
           triplet: x64-osx
+        exclude:
+        # GitHub is short of macOS runners: the macOS bundles are built only
+        # when started by hand.
+        - config:
+            os: ${{ github.event_name != 'workflow_dispatch' && 'macos-15' || 'none' }}
+            triplet: arm64-osx
+        - config:
+            os: ${{ github.event_name != 'workflow_dispatch' && 'macos-15' || 'none' }}
+            triplet: x64-osx
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -779,6 +810,15 @@ jobs:
           os: ubuntu-latest
           cc: gcc
           cxx: g++
+        exclude:
+        # A Mac runs this nightly for develop (local_macos.py). A pull
+        # request's, or one started by hand, stays here. The whole entry is
+        # given, so that it matches.
+        - config:
+            name: ${{ github.event_name == 'push' && 'macOS Clang' || 'none' }}
+            os: macos-15
+            cc: clang
+            cxx: clang++
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -945,10 +985,12 @@ jobs:
   ###########################################################################
   build-quartz2d:
     name: "Quartz2D (macOS Clang)"
+    # A Mac runs this nightly for develop (local_macos.py). A pull request's,
+    # or one started by hand, stays here.
     if: >
-      github.event_name != 'workflow_dispatch' ||
-      inputs.job == 'all' ||
-      inputs.job == 'quartz2d'
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' &&
+       (inputs.job == 'all' || inputs.job == 'quartz2d'))
     runs-on: macos-15
     steps:
     - name: Checkout
@@ -1123,6 +1165,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      statuses: read
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -1133,8 +1176,22 @@ jobs:
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        gh api repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs \
+        repo=${{ github.repository }}
+        gh api repos/$repo/actions/runs/${{ github.run_id }}/jobs \
           --paginate --jq '.jobs[] | {name, conclusion}' > jobs.jsonl
+        # The macOS jobs run nightly on a Mac (local_macos.py), which leaves
+        # their results on the commit it built, as statuses. They are taken
+        # from the newest develop commit that has any.
+        for sha in $(gh api "repos/$repo/commits?sha=develop&per_page=30" --jq '.[].sha'); do
+          found=$(gh api "repos/$repo/commits/$sha/status?per_page=100" \
+            --jq '.statuses[]
+              | select(.context | test("^local / build_test.yml / .+ \\((Intel|ARM)\\)$"))
+              | {name: (.context | split(" / ")[2:] | join(" / ")), conclusion: .state}')
+          if [ -n "$found" ]; then
+            echo "$found" >> jobs.jsonl
+            break
+          fi
+        done
         python3 .github/scripts/status_grid.py --title "Artist build" \
           --exclude '^Status$|bundle' --out build.svg jobs.jsonl
         bash .github/scripts/publish_status.sh build.svg

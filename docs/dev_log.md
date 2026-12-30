@@ -5,6 +5,27 @@ would otherwise have lived in commit bodies (commit messages are kept to a
 single subject line). Hashes are the post-rewrite short hashes on the branch
 named in the heading.
 
+## 2026-12-30 -- macOS CI on a local Mac, libunibreak 8.0.1 (develop)
+
+**TL;DR:** develop's macOS CI moves from GitHub, which is short of macOS
+runners, to a nightly script on a Mac, as Intel and ARM builds. Its first
+trial found a UBSan error in libunibreak on Intel, fixed by moving to 8.0.1.
+
+- `46fac504` Configure fetches a submodule only when it has no `.git`. It looked
+  for a `CMakeLists.txt`, which libunibreak lacks, so every configure undid
+  a submodule move not yet committed (KB artist bug B3).
+- `65a64e1e` libunibreak goes from 5.0 to 8.0.1. The old one called its UTF-32
+  reader through a mismatched function type, which stopped the Intel
+  sanitizer builds (KB artist bug B2). `eastasianwidthdef.c` is new to the
+  build.
+- `.github/scripts/local_macos.py` builds the tip of develop and records
+  each result as a commit status, which the build grid reads. Sanitize runs
+  on Mondays. On GitHub, the macOS build jobs remain for pull requests and
+  manual runs, the macOS bundles for manual runs only, and the macOS
+  Sanitize jobs are gone.
+- Tested: the suite on ARM with Quartz 2D, Cairo and Skia, and on Intel
+  with Quartz 2D under ASan and UBSan.
+
 ## 2026-12-28 -- prebuilt bundle downloads retry (develop)
 
 **TL;DR:** A prebuilt Skia or Cairo bundle download that breaks off, or
