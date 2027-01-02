@@ -5,6 +5,111 @@ would otherwise have lived in commit bodies (commit messages are kept to a
 single subject line). Hashes are the post-rewrite short hashes on the branch
 named in the heading.
 
+## 2027-01-02 -- develop squashed into three commits (develop)
+
+**TL;DR:** The 20 commits of the drawing sprint and its fixes (1e07bb4c to
+de6cff6a) are squashed into three, with this log; the tree is the same.
+Elements' lib/artist pin moves to this commit.
+
+- `24dca3a0` Skia: the fallback fonts, the kept shadow masks and laid-out
+  text, the canvas_layer fix (B9), and the test GPU context released at the
+  end of a run (B12).
+- `7e4cc950` Direct2D: the kept image bitmaps, gradients, text layouts and
+  fonts.
+- `0823e243` Direct2D fixes: B4, B6, B7, B8, and thin strokes in a shrunk
+  canvas_layer (B10).
+- The Skia mipmap shrink (B11) and its revert cancel out and are gone.
+
+## 2027-01-02 -- Skia test GPU context released (develop)
+
+**TL;DR:** A Debug Skia run of artist_test on the Mac no longer aborts at
+exit after every test passes.
+
+- `24dca3a0` The Metal GrDirectContext that `test::gpu_surface` keeps for
+  the run was never destroyed, and Debug Skia's resource tracker trapped
+  at static destruction. A Catch listener now calls
+  `releaseResourcesAndAbandonContext()` when the run ends; the context is
+  made on first use. Test helper only. Mac Skia Debug: before, 6/7 ctest
+  (artist_test trapped after 205 of 205 cases passed); after, 7/7. Quartz
+  7/7. KB artist bug B12.
+
+## 2027-01-02 -- thin strokes in a shrunk canvas_layer (develop)
+
+**TL;DR:** A canvas_layer drawn at less than half its size no longer loses
+thin strokes on Direct2D. Ascend's preview, a console drawn into a
+full-size layer and shrunk, read "FX 1" as "CX 1".
+
+- `0823e243` Direct2D drew a shrunk layer with plain linear filtering, which
+  reads only the four nearest pixels. A layer drawn smaller than its pixels
+  is now drawn with `D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR` through
+  `ID2D1DeviceContext`; drawn pixel for pixel or larger, or with no device
+  context, it is drawn as before (multi-sample softens a 1:1 draw). Test
+  "canvas_layer: thin lines survive a layer drawn small": 36 one pixel lines
+  drawn at 0.45; 11 were lost before, none after. KB artist bug B10.
+- Skia lost the same 11 lines (linear filtering, no mipmaps). Drawing
+  the shrunk layer through a mipmap kept them, but it was dropped by Joel's
+  choice: in Ascend on the Mac it cost 1 to 2 points of the DAW's main
+  thread (3 to 4 counting all threads but audio), and at 2x the preview's
+  text was fine without it. Thin strokes may drop out of a layer drawn at
+  less than half its size on a 1x screen; the thin-line test reports that
+  on Skia without failing. KB artist bug B11, open.
+
+Tested: Mac Skia and Quartz 7/7; Windows laptop Skia 204 cases and
+Direct2D 203 cases, all passing.
+
+## 2027-01-01 -- drawing speedups for Skia and Direct2D, five fixes (develop)
+
+**TL;DR:** The drawing sprint's Artist changes: Skia and Direct2D keep what
+they built (shadow masks, laid-out text, image bitmaps, gradients, fonts)
+for the next draw, and five bugs are fixed. With Elements' side, Ascend's
+console went from 12.05% to 4.22% of a core on the Mac (Skia), and from
+11.0/20.3% to 7.5/12.2% on Windows (Direct2D, preview alone and with the
+console).
+
+- `24dca3a0` With Skia, a character the font has no glyph for showed as an
+  empty box. Such text is laid out in runs, each in the font asked for or in
+  one the system finds with the character, as Quartz 2D and Direct2D do; the
+  fonts found are kept (`detail/text_blob.hpp`). Text the font has all of is
+  drawn and measured as before. KB artist bug B5. No test: the fallback
+  depends on the fonts installed.
+- `24dca3a0` On the GPU, a shadow's blurred mask is kept and drawn again for a
+  shadow of the same shape (size, corners, blur and scale). Test "Skia: a
+  kept shadow mask is its shape's own" compares each shadow on a Metal
+  surface with the same shadow on a raster one; it fails if the key drops
+  the width. New test helper `test/detail/skia_gpu.mm`. Shadows may differ
+  from before by 1 to 3 levels, accepted.
+- `24dca3a0` Skia keeps laid-out text, keyed by the font and the text. Test
+  "canvas text: a text drawn again follows its font" fails when the key
+  leaves out the font.
+- `7e4cc950` A Direct2D image keeps its bitmap for each device, made again
+  only when its pixels change. Test "Image: a change shows on each of two
+  targets".
+- `7e4cc950` Direct2D gradient stop collections and brushes live in the
+  context, not in each canvas, so successive canvases reuse them. Test
+  "canvas gradients: canvases one after another on a context".
+- `7e4cc950` Direct2D text layouts are kept, keyed by the text format, the
+  thread and the text, in two halves of 256: when one fills, the older is
+  dropped. Test "canvas text: more texts than a backend keeps".
+- `7e4cc950` A font's copies share its DirectWrite format, counted. Test
+  "canvas text: a copy of a font lasts past the font".
+- `24dca3a0` With Skia, a canvas_layer whose size was not whole pixels was
+  stretched and its edges blurred. Its pixels are now rounded up and only the
+  covered part is drawn. KB artist bug B9; tested by the Direct2D case below.
+- `0823e243` With Direct2D, such a layer got two slightly different DPIs and
+  lost the fast shadows. Its DPI is now exactly 96 times its scale, and only
+  the covered part of its bitmap is drawn. KB artist bug B4, with its test
+  "a layer whose size is not whole pixels" and a bench (76 ms to 11 ms).
+- `0823e243` Text drawn into a Direct2D offscreen image after its pixels were
+  read was lost: the draw was not resumed. KB artist bug B8, with its test.
+- `0823e243` A Direct2D fill and stroke with the same gradient stops shared
+  one brush, so one took the other's points. KB artist bug B7, with its test.
+- `0823e243` A Direct2D offscreen image's text took the machine's ClearType
+  tuning, so four goldens failed on a laptop tuned away from Windows'
+  defaults. An offscreen image now sets the default DirectWrite rendering
+  params; text on screen keeps the machine's settings. KB artist bug B6.
+- Tested: the suite on the Mac with Quartz 2D and Skia, and on the Windows
+  laptop with Direct2D and Skia (clang-cl cross builds), all passing.
+
 ## 2026-12-30 -- macOS CI on a local Mac, libunibreak 8.0.1 (develop)
 
 **TL;DR:** develop's macOS CI moves from GitHub, which is short of macOS
