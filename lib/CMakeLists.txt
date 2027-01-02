@@ -264,6 +264,7 @@ if (ARTIST_SKIA)
       impl/skia/text_run.cpp
       impl/skia/path.cpp
       impl/skia/detail/harfbuzz.cpp
+      impl/skia/detail/shadow_mask.cpp
    )
 
 endif()

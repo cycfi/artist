@@ -8,10 +8,15 @@
 #include <artist/canvas_layer.hpp>
 #include <artist/detail/font_cache.hpp>
 #include <artist/detail/arc_sweep.hpp>
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <stack>
+#include <string_view>
 #include "opaque.hpp"
+#include "detail/shadow_mask.hpp"
+#include "detail/text_blob.hpp"
 
 #include <SkBitmap.h>
 #include <SkColorSpace.h>
@@ -367,7 +372,9 @@ namespace cycfi::artist
          };
          cnv->save();
          cnv->translate(local->shadow_offset.x(), local->shadow_offset.y());
-         draw(sp);
+         if (shape != is_rrect
+            || !detail::draw_shadow_mask(cnv, rrect, sigma, sp))
+            draw(sp);
          cnv->restore();
          draw(paint);   // the shape over it, as the filter would have drawn it
          return true;
@@ -886,14 +893,42 @@ namespace cycfi::artist
 
    namespace
    {
-      void prepare_text(
-         font const& font
-       , int text_align
-       , point& p, char const* f, char const* l
-      )
+      // What drawing a text in a font takes: its glyphs, its width and the
+      // font's metrics. Kept, so that a text is laid out the first time it
+      // is drawn and not at each paint. The GPU backend also keeps its own
+      // work on a text by the identity of its blob, which it can only find
+      // again if it is given the same blob.
+      struct laid_out_text
       {
-         auto metrics = font.metrics();
-         auto width = font.measure_text(std::string_view(f, l-f));
+         sk_sp<SkTextBlob>    blob;
+         float                width;
+         font::metrics_info   metrics;
+      };
+
+      // Longer texts are laid out at each draw: the cache is bounded by
+      // its number of entries, so its entries have to be small.
+      constexpr std::size_t max_kept_text = 256;
+
+      laid_out_text lay_out(font const& font_, std::string_view utf8)
+      {
+         auto make = [&]() -> laid_out_text
+         {
+            return {
+               detail::make_text_blob(*font_.impl(), utf8)
+             , font_.measure_text(utf8)
+             , font_.metrics()
+            };
+         };
+
+         if (utf8.size() > max_kept_text)
+            return make();
+         return detail::get_measure_cache<font, laid_out_text>().get(
+            font_.impl().get(), font_, utf8, make);
+      }
+
+      void prepare_text(laid_out_text const& text, int text_align, point& p)
+      {
+         auto const& metrics = text.metrics;
          switch (text_align & 0x1C)
          {
             case canvas::top:    p.y += metrics.ascent; break;
@@ -904,8 +939,8 @@ namespace cycfi::artist
 
          switch (text_align & 0x3)
          {
-            case canvas::center: p.x -= width/2; break;
-            case canvas::right:  p.x -= width; break;
+            case canvas::center: p.x -= text.width/2; break;
+            case canvas::right:  p.x -= text.width; break;
             default: break;
          }
       }
@@ -913,27 +948,23 @@ namespace cycfi::artist
 
    void canvas::fill_text(std::string_view utf8, point p)
    {
-      auto text_blob = SkTextBlob::MakeFromText(
-         utf8.data(), utf8.size(), *_state->font().impl().get()
-      );
-      prepare_text(_state->font(), _state->text_align(), p, utf8.data(), utf8.data()+utf8.size());
+      auto const text = lay_out(_state->font(), utf8);
+      prepare_text(text, _state->text_align(), p);
       auto paint = shadowed(_context, *_state, _state->fill_paint());
       with_blend(_context, paint, [&](SkPaint const& q)
       {
-         _context->drawTextBlob(text_blob.get(), p.x, p.y, q);
+         _context->drawTextBlob(text.blob.get(), p.x, p.y, q);
       });
    }
 
    void canvas::stroke_text(std::string_view utf8, point p)
    {
-      auto text_blob = SkTextBlob::MakeFromText(
-         utf8.data(), utf8.size(), *_state->font().impl().get()
-      );
-      prepare_text(_state->font(), _state->text_align(), p, utf8.data(), utf8.data()+ utf8.size());
+      auto const text = lay_out(_state->font(), utf8);
+      prepare_text(text, _state->text_align(), p);
       auto paint = shadowed(_context, *_state, _state->stroke_paint());
       with_blend(_context, paint, [&](SkPaint const& q)
       {
-         _context->drawTextBlob(text_blob.get(), p.x, p.y, q);
+         _context->drawTextBlob(text.blob.get(), p.x, p.y, q);
       });
    }
 
@@ -1077,13 +1108,19 @@ namespace cycfi::artist
    {
       // A snapshot of a GPU surface shares its texture; it is released before
       // the next frame draws into the layer, so no copy is made.
-      auto snapshot = layer.impl()->surface->makeImageSnapshot();
+      // Only the part the layer covers: its pixels are rounded up.
+      auto const& impl = *layer.impl();
+      auto snapshot = impl.surface->makeImageSnapshot();
+      auto const covered = SkRect::MakeWH(
+         std::min(impl.size.x * impl.scale, float(snapshot->width()))
+       , std::min(impl.size.y * impl.scale, float(snapshot->height()))
+      );
       auto paint = picture_paint(_context, *_state);
       with_blend(_context, paint, [&](SkPaint const& q)
       {
          _context->drawImageRect(
             snapshot,
-            SkRect::MakeIWH(snapshot->width(), snapshot->height()),
+            covered,
             SkRect{dest.left, dest.top, dest.right, dest.bottom},
             SkSamplingOptions(SkFilterMode::kLinear),
             &q,

@@ -11,6 +11,7 @@
 
 #include "opaque.hpp"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace cycfi::artist
@@ -18,7 +19,9 @@ namespace cycfi::artist
    // The surface comes from the canvas itself (SkCanvas::makeSurface), so a
    // GPU canvas gets a GPU surface on the same context and a raster canvas a
    // raster one. Its pixels follow the canvas's current scale, which the hosts
-   // set to the display's pixel density.
+   // set to the display's pixel density. A size that is not whole pixels is
+   // rounded up, and only the part the layer covers is drawn (canvas.cpp):
+   // stretched to the whole pixels, the content would blur.
    canvas_layer::canvas_layer(canvas& cnv, extent size)
     : _impl{new canvas_layer_impl}
    {
@@ -28,8 +31,8 @@ namespace cycfi::artist
          scales[1] = 1;
       float const scale = std::max(scales[1], SkScalar(1e-3));
 
-      int const w = std::max(1, int(size.x * scale + 0.5f));
-      int const h = std::max(1, int(size.y * scale + 0.5f));
+      int const w = std::max(1, int(std::ceil(size.x * scale)));
+      int const h = std::max(1, int(std::ceil(size.y * scale)));
       auto target = sk->imageInfo();
       auto info = target.colorType() == kUnknown_SkColorType?
          SkImageInfo::MakeN32Premul(w, h) :
@@ -45,6 +48,7 @@ namespace cycfi::artist
       }
       _impl->surface->getCanvas()->scale(scale, scale);
       _impl->size = size;
+      _impl->scale = scale;
    }
 
    canvas_layer::canvas_layer(canvas_layer&& rhs) noexcept

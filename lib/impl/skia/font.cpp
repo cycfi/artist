@@ -5,12 +5,17 @@
 =============================================================================*/
 #include <artist/font.hpp>
 #include <artist/detail/font_cache.hpp>
+#include "detail/text_blob.hpp"
 #include <SkTypeface.h>
 #include <SkFont.h>
 #include <sstream>
 #include <SkFontMetrics.h>
 #include <SkFontMgr.h>
 #include <SkFontTypes.h>
+#include <SkFontStyle.h>
+#include <SkString.h>
+#include <SkTextBlob.h>
+#include <algorithm>
 #include <infra/filesystem.hpp>
 #include <infra/support.hpp>
 
@@ -19,6 +24,8 @@
 #endif
 #include <map>
 #include <mutex>
+#include <utility>
+#include <vector>
 
 #if defined(__APPLE__)
 # include <ports/SkFontMgr_mac_ct.h>
@@ -496,7 +503,150 @@ namespace cycfi::artist
    {
       if (!_ptr)
          return 0;
-      return _ptr->measureText(str.data(), str.size(), SkTextEncoding::kUTF8);
+      return detail::measure_text(*_ptr, str);
+   }
+
+   namespace
+   {
+      // The next code point in [i, l), or U+FFFD for a malformed one.
+      SkUnichar next_utf8(unsigned char const*& i, unsigned char const* l)
+      {
+         unsigned c = *i++;
+         int n = c < 0x80? 0 : (c >> 5) == 0x6? 1 : (c >> 4) == 0xE? 2 : (c >> 3) == 0x1E? 3 : -1;
+         if (n < 0)
+            return 0xFFFD;
+         if (n)
+            c &= 0x3F >> n;
+         for (; n && i != l && (*i & 0xC0) == 0x80; --n)
+            c = (c << 6) | (*i++ & 0x3F);
+         return n? 0xFFFD : SkUnichar(c);
+      }
+
+      // A font the system finds with the character, like font, or null.
+      // Kept, as asking costs far more than a draw.
+      sk_sp<SkTypeface> fallback_typeface(SkTypeface* face, SkUnichar c)
+      {
+         static std::mutex mutex;
+         static std::map<std::pair<SkTypefaceID, SkUnichar>, sk_sp<SkTypeface>> found;
+         std::lock_guard<std::mutex> lock{mutex};
+         auto key = std::make_pair(face? face->uniqueID() : 0, c);
+         auto it = found.find(key);
+         if (it == found.end())
+         {
+            SkString family;
+            SkFontStyle style;
+            if (face)
+            {
+               face->getFamilyName(&family);
+               style = face->fontStyle();
+            }
+            it = found.emplace(key, get_font_mgr()->matchFamilyStyleCharacter(
+               face? family.c_str() : nullptr, style, nullptr, 0, c)).first;
+         }
+         return it->second;
+      }
+
+      // Lays out the text, a run per font, into builder if given, and
+      // returns its advance.
+      float lay_out(SkFont const& font, std::string_view utf8
+       , std::vector<SkGlyphID> const& glyphs, SkTextBlobBuilder* builder)
+      {
+         auto i = reinterpret_cast<unsigned char const*>(utf8.data());
+         auto const l = i + utf8.size();
+         std::vector<SkUnichar> chars;
+         chars.reserve(glyphs.size());
+         while (i != l)
+            chars.push_back(next_utf8(i, l));
+
+         float x = 0;
+         std::vector<SkGlyphID> run_glyphs;
+         std::vector<SkScalar> widths;
+         std::size_t k = 0;
+         auto const n = std::min(chars.size(), glyphs.size());
+         while (k != n)
+         {
+            // The run's font: font itself, or the fallback of its first
+            // character; the run goes on while that font is the one to use.
+            sk_sp<SkTypeface> face;
+            if (glyphs[k] == 0)
+               face = fallback_typeface(font.getTypeface(), chars[k]);
+            SkFont run_font = font;
+            if (face)
+               run_font.setTypeface(face);
+            run_glyphs.clear();
+            auto const start = k;
+            for (; k != n; ++k)
+            {
+               bool const missing = glyphs[k] == 0;
+               if (k != start)
+               {
+                  if (!face && missing && fallback_typeface(font.getTypeface(), chars[k]))
+                     break;
+                  if (face && !missing)
+                     break;
+               }
+               if (face)
+               {
+                  auto g = run_font.unicharToGlyph(chars[k]);
+                  if (k != start && g == 0)
+                     break;
+                  run_glyphs.push_back(g);
+               }
+               else
+               {
+                  run_glyphs.push_back(glyphs[k]);
+               }
+            }
+            widths.resize(run_glyphs.size());
+            run_font.getWidths(run_glyphs, widths);
+            if (builder)
+            {
+               auto run = builder->allocRunPosH(run_font, int(run_glyphs.size()), 0);
+               std::copy(run_glyphs.begin(), run_glyphs.end(), run.glyphs);
+               for (std::size_t j = 0; j != run_glyphs.size(); ++j)
+               {
+                  run.pos[j] = x;
+                  x += widths[j];
+               }
+            }
+            else
+            {
+               for (auto w : widths)
+                  x += w;
+            }
+         }
+         return x;
+      }
+
+      // The glyphs of the text in font, true if one or more are missing.
+      bool glyphs_of(SkFont const& font, std::string_view utf8, std::vector<SkGlyphID>& glyphs)
+      {
+         auto const count = font.countText(utf8.data(), utf8.size(), SkTextEncoding::kUTF8);
+         glyphs.resize(count);
+         font.textToGlyphs(utf8.data(), utf8.size(), SkTextEncoding::kUTF8, glyphs);
+         return std::find(glyphs.begin(), glyphs.end(), SkGlyphID(0)) != glyphs.end();
+      }
+   }
+
+   namespace detail
+   {
+      sk_sp<SkTextBlob> make_text_blob(SkFont const& font, std::string_view utf8)
+      {
+         thread_local std::vector<SkGlyphID> glyphs;
+         if (!glyphs_of(font, utf8, glyphs))
+            return SkTextBlob::MakeFromText(utf8.data(), utf8.size(), font);
+         SkTextBlobBuilder builder;
+         lay_out(font, utf8, glyphs, &builder);
+         return builder.make();
+      }
+
+      float measure_text(SkFont const& font, std::string_view utf8)
+      {
+         thread_local std::vector<SkGlyphID> glyphs;
+         if (!glyphs_of(font, utf8, glyphs))
+            return font.measureText(utf8.data(), utf8.size(), SkTextEncoding::kUTF8);
+         return lay_out(font, utf8, glyphs, nullptr);
+      }
    }
 }
 

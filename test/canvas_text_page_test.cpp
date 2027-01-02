@@ -448,6 +448,38 @@ TEST_CASE("canvas text: Drawing", "[text]")
    }
 }
 
+TEST_CASE("canvas text: a text drawn again follows its font", "[text]")
+{
+   // A backend may keep what it worked out for a text in a font, for the
+   // next time it is drawn. What is drawn must still be the text as it is,
+   // in the font as it is: here right aligned at one point, in one font
+   // and then in a font twice its size, with a shorter text between. The
+   // second round draws what the first one kept.
+   auto right_aligned = [](float size, char const* utf8)
+   {
+      image img{300, 100, 1};
+      render(img, [&](canvas& cnv)
+      {
+         cnv.font(font_descr{"Open Sans", size});
+         cnv.text_align(canvas::right | canvas::top);
+         cnv.fill_text(utf8, 290, 10);
+      });
+      return text_box(img);
+   };
+
+   for (int round = 0; round != 2; ++round)
+   {
+      INFO("round " << round);
+      auto const small = right_aligned(20, "MMMM");
+      auto const half = right_aligned(20, "MM");
+      auto const large = right_aligned(40, "MMMM");
+      CHECK(close_to(half.width(), small.width() / 2, 2));
+      CHECK(close_to(large.width(), 2 * small.width(), 3));
+      CHECK(close_to(large.height(), 2 * small.height(), 3));
+      CHECK(close_to(small.right, large.right, 3));
+   }
+}
+
 TEST_CASE("canvas text: where each alignment puts the point", "[text]")
 {
    auto const m = measured("MMMM");

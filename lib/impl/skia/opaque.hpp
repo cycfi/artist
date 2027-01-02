@@ -52,6 +52,7 @@ namespace cycfi::artist
 
       sk_sp<SkSurface>  surface;
       extent            size;           // logical units
+      float             scale = 1;      // pixels per unit
    };
 }
 

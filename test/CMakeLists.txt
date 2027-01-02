@@ -29,6 +29,7 @@ set(artist_test_sources
    canvas_states_page_test.cpp
    canvas_group_test.cpp
    shadow_test.cpp
+   skia_shadow_mask_test.cpp
    canvas_page_test.cpp
    canvas_context_page_test.cpp
    page_examples_test.cpp
@@ -72,6 +73,14 @@ if (APPLE)
    endif()
 
    target_link_options(artist_test PRIVATE -framework AppKit)
+
+   # A GPU surface, as a view's, for what Skia does only on the GPU.
+   if (ARTIST_SKIA)
+      target_sources(artist_test PRIVATE detail/skia_gpu.mm)
+      set_source_files_properties(detail/skia_gpu.mm PROPERTIES
+         COMPILE_FLAGS "-fobjc-arc")
+      target_link_options(artist_test PRIVATE "SHELL:-framework Metal")
+   endif()
 
 elseif (MSVC)
 
