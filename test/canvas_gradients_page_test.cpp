@@ -482,6 +482,57 @@ namespace
    }
 }
 
+TEST_CASE("canvas gradients: canvases one after another on a context"
+   , "[gradients]")
+{
+   // A backend may keep a gradient's device objects with the context, for
+   // the canvases made on it after, as a window's paints are. Each canvas
+   // paints its own gradients all the same: the stops of one before, set
+   // to run the other way, and other stops, linear and radial.
+   image img{100, 100, 1};
+   {
+      offscreen_image ctx{img};
+      {
+         canvas cnv{ctx.context()};
+         cnv.fill_style(ramp(0, 100));
+         cnv.fill_rect(0, 0, 100, 20);
+      }
+      {
+         canvas cnv{ctx.context()};
+         cnv.fill_style(ramp(100, 0));
+         cnv.fill_rect(0, 20, 100, 20);
+      }
+      {
+         canvas cnv{ctx.context()};
+         canvas::linear_gradient gr{0, 0, 100, 0};
+         gr.add_color_stop(0, blue);
+         gr.add_color_stop(1, red);
+         cnv.fill_style(gr);
+         cnv.fill_rect(0, 40, 100, 20);
+      }
+      for (float cx : {20.0f, 80.0f})
+      {
+         canvas cnv{ctx.context()};
+         canvas::radial_gradient gr{cx, 80, 0, cx, 80, 20};
+         gr.add_color_stop(0, red);
+         gr.add_color_stop(1, blue);
+         cnv.fill_style(gr);
+         cnv.fill_rect(0, 60, 100, 40);
+      }
+   }
+
+#if !defined(ARTIST_RECORDING)
+   CHECK(ramp_at(img, 5, 10) < 0.2f);
+   CHECK(ramp_at(img, 95, 10) > 0.8f);
+   CHECK(ramp_at(img, 5, 30) > 0.8f);
+   CHECK(ramp_at(img, 95, 30) < 0.2f);
+   CHECK(ramp_at(img, 5, 50) > 0.8f);
+   CHECK(ramp_at(img, 95, 50) < 0.2f);
+   CHECK(redish(pixel_at(img, 80, 80)));     // the second radial's center
+   CHECK(blueish(pixel_at(img, 20, 80)));    // the first, painted over
+#endif
+}
+
 TEST_CASE("canvas gradients: linear figure", "[gradients]")
 {
    // The page figure images/canvas/linear_gradient.png: one gradient with

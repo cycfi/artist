@@ -426,6 +426,60 @@ TEST_CASE("Image: a draw takes the pixels as they are now", "[image]")
 }
 #endif
 
+TEST_CASE("Image: a change shows on each of two targets", "[image]")
+{
+   // A backend may keep a copy of an image for each device that draws it,
+   // as Direct2D does for each window. An image is drawn in turn on two
+   // targets that stay open, as two windows do, and changed in between,
+   // through an offscreen_image and through pixels(): each target shows
+   // each draw as the image was then. A quarter across for each draw.
+   image src{8, 8};
+   image a{32, 8};
+   image b{32, 8};
+   {
+      offscreen_image ctx_a{a};
+      offscreen_image ctx_b{b};
+      canvas cnv_a{ctx_a.context()};
+      canvas cnv_b{ctx_b.context()};
+      auto draw_at = [&](float x)
+      {
+         cnv_a.draw(src, point{x, 0});
+         cnv_b.draw(src, point{x, 0});
+      };
+
+      fill(src, colors::red, {0, 0, 8, 8});
+      draw_at(0);
+      fill(src, colors::blue, {0, 0, 8, 8});
+      draw_at(8);
+
+      // Written through pixels(): premultiplied B, G, R, A, opaque green.
+      auto p = reinterpret_cast<std::uint8_t*>(src.pixels());
+      REQUIRE(p != nullptr);
+      for (int i = 0; i != 8 * 8; ++i, p += 4)
+      {
+         p[0] = 0;
+         p[1] = 255;
+         p[2] = 0;
+         p[3] = 255;
+      }
+      draw_at(16);
+   }
+
+#if !defined(ARTIST_RECORDING)
+   rgba8 const red{255, 0, 0, 255};
+   rgba8 const blue{0, 0, 255, 255};
+   rgba8 const green{0, 255, 0, 255};
+   rgba8 const none{0, 0, 0, 0};
+   for (auto* img : {&a, &b})
+   {
+      CHECK(near(pixel_at(*img, 4, 4), red));
+      CHECK(near(pixel_at(*img, 12, 4), blue));
+      CHECK(near(pixel_at(*img, 20, 4), green));
+      CHECK(near(pixel_at(*img, 28, 4), none));
+   }
+#endif
+}
+
 TEST_CASE("Image: draw works in units at any scale", "[image]")
 {
    // Page, Accessors: draw places the image at size() in user space, and the

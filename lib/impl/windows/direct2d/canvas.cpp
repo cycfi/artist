@@ -20,6 +20,10 @@
 #include "font_impl.hpp"
 #include <variant>
 #include <stack>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 #include <algorithm>
 #include <cmath>
@@ -223,6 +227,7 @@ namespace cycfi::artist
 
       // Clip layers (PushLayer/PopLayer), nested with save/restore.
       void              set_target(render_target* t)   { _rt = t; }
+      void              set_context(context* ctx)      { _ctx = ctx; }
       // Push a clip layer for `geo` (user space) under the current matrix.
       // Takes one ref on geo (released when the layer is popped on restore).
       void              do_clip(geometry* geo)
@@ -412,6 +417,7 @@ namespace cycfi::artist
       std::stack<info>  _stack;
       artist::path      _path;
       render_target*    _rt = nullptr;
+      context*          _ctx = nullptr;    // holds the kept gradients
       std::vector<clip_t> _clips;
 
       brush*            _fill_paint = nullptr;     // lazy, derived from fill_info
@@ -422,22 +428,7 @@ namespace cycfi::artist
       bool              _fill_stale = false;       // info changed under the brush (restore)
       bool              _stroke_stale = false;
 
-      // Gradient brushes, keyed by their colour stops. A gradient brush is a
-      // stop collection plus a brush, two device objects per creation, and
-      // widgets create the same few theme gradients over and over. The stops
-      // are what cost; the geometry (points, radii) is set on the cached
-      // brush. Small and most-recent-first, so lookups stay cheap.
-      struct gradient_entry
-      {
-         std::vector<color_stop> stops;
-         bool                    linear;
-         brush*                  paint;
-         render_target*          owner;
-         float                   start;   // radial_start, for radials
-      };
-      std::vector<gradient_entry> _gradients;
       brush*            gradient_paint(paint_info const& info, render_target& target);
-      void              clear_gradients();
       line_cap_enum     _style_cap = line_cap_enum::butt;   // what _stroke_style was built from
       join_enum         _style_join = join_enum::miter_join;
       float             _style_miter = 10;
@@ -456,14 +447,12 @@ namespace cycfi::artist
       release(_stroke_paint);
       release(_shadow_paint);
       release(_stroke_style);
-      clear_gradients();
-   }
 
-   void canvas::canvas_state::clear_gradients()
-   {
-      for (auto& g : _gradients)
-         release(g.paint);
-      _gradients.clear();
+      // The context keeps the gradients of its own target for the next
+      // canvas. Those made for a target of this canvas's own, an offscreen
+      // one, go with it.
+      if (_ctx)
+         _ctx->gradients().keep_only(_ctx->target());
    }
 
    brush* canvas::canvas_state::gradient_paint(paint_info const& info, render_target& target)
@@ -480,56 +469,33 @@ namespace cycfi::artist
       if (stops.empty() || (rg && rg->c1 == rg->c2 && rg->c1_radius == rg->c2_radius))
          return make_paint(color{0, 0, 0, 0}, target);
 
-      auto same = [&](gradient_entry const& e)
+      // Without a context there is nowhere to keep the brush: the caller
+      // owns the one made here.
+      auto make = [&]
       {
-         if (e.owner != &target || e.linear != linear || e.stops.size() != stops.size()
-            || e.start != start)
-            return false;
-         for (std::size_t i = 0; i != stops.size(); ++i)
-            if (e.stops[i].offset != stops[i].offset
-               || e.stops[i].color.red != stops[i].color.red
-               || e.stops[i].color.green != stops[i].color.green
-               || e.stops[i].color.blue != stops[i].color.blue
-               || e.stops[i].color.alpha != stops[i].color.alpha)
-               return false;
-         return true;
+         return lg? make_paint(*lg, target) : make_paint(*rg, target);
       };
-
-      auto it = std::find_if(_gradients.begin(), _gradients.end(), same);
-      if (it == _gradients.end())
-      {
-         constexpr std::size_t cap = 16;
-         if (_gradients.size() == cap)
-         {
-            release(_gradients.back().paint);
-            _gradients.pop_back();
-         }
-         auto paint = lg? make_paint(*lg, target) : make_paint(*rg, target);
-         _gradients.insert(_gradients.begin(), {stops, linear, paint, &target, start});
-         it = _gradients.begin();
-      }
-      else if (it != _gradients.begin())
-      {
-         std::rotate(_gradients.begin(), it, it + 1);   // most recent first
-         it = _gradients.begin();
-      }
+      brush* const paint = _ctx
+         ? _ctx->gradients().get(stops, linear, start, target, make)
+         : make();
 
       if (lg)
       {
-         auto b = static_cast<linear_gradient_brush*>(it->paint);
+         auto b = static_cast<linear_gradient_brush*>(paint);
          b->SetStartPoint(D2D1::Point2F(lg->start.x, lg->start.y));
          b->SetEndPoint(D2D1::Point2F(lg->end.x, lg->end.y));
       }
       else
       {
-         auto b = static_cast<radial_gradient_brush*>(it->paint);
+         auto b = static_cast<radial_gradient_brush*>(paint);
          b->SetCenter(D2D1::Point2F(rg->c2.x, rg->c2.y));
          b->SetGradientOriginOffset(D2D1::Point2F(rg->c1.x - rg->c2.x, rg->c1.y - rg->c2.y));
          b->SetRadiusX(rg->c2_radius);
          b->SetRadiusY(rg->c2_radius);
       }
-      it->paint->AddRef();   // the caller's _fill_paint/_stroke_paint holds its own ref
-      return it->paint;
+      if (_ctx)
+         paint->AddRef();    // _fill_paint or _stroke_paint holds its own
+      return paint;
    }
 
    void canvas::canvas_state::update(render_target& /*target*/)
@@ -545,7 +511,8 @@ namespace cycfi::artist
       release(_stroke_paint);
       release(_shadow_paint);
       release(_stroke_style);
-      clear_gradients();
+      if (_ctx)
+         _ctx->gradients().clear();
    }
 
    void canvas::canvas_state::save()
@@ -969,18 +936,6 @@ namespace cycfi::artist
          target.GetDpi(&dpi_x, &dpi_y);
          return dpi_x == dpi_y? dpi_x / 96.0 : 0;
       }
-
-      // The device behind a target, if it has one, for the caller to
-      // release.
-      ID2D1Device* device_of(render_target& target)
-      {
-         device_context* dc = nullptr;
-         ID2D1Device* device = nullptr;
-         if (SUCCEEDED(target.QueryInterface(&dc)) && dc)
-            dc->GetDevice(&device);
-         release(dc);
-         return device;
-      }
    }
 
    brush* canvas::canvas_state::shadow_paint(render_target& target, color c)
@@ -1277,6 +1232,7 @@ namespace cycfi::artist
    {
       _context->state(_state.get());
       _state->set_target(_context->target());
+      _state->set_context(_context);
 
       // The transform belongs to the context, as on the other backends: a
       // canvas starts from what the last one left, and leaves its own behind.
@@ -1594,14 +1550,12 @@ namespace cycfi::artist
 
    void canvas::line_cap(line_cap_enum cap)
    {
-      _state->current().line_cap = cap;
-      _state->discard();   // stroke_style rebuilds lazily
+      _state->current().line_cap = cap;    // the stroke style follows lazily
    }
 
    void canvas::line_join(join_enum join)
    {
       _state->current().join = join;
-      _state->discard();
    }
 
    void canvas::miter_limit(float limit)
@@ -1610,7 +1564,6 @@ namespace cycfi::artist
       if (!(limit > 0) || !std::isfinite(limit))
          return;
       _state->current().miter_limit = limit;
-      _state->discard();
    }
 
    void canvas::shadow_style(point offset, float blur, color c)
@@ -1667,6 +1620,148 @@ namespace cycfi::artist
             default: break;     // baseline
          }
       }
+
+      // The layouts of the strings fill_text draws, with their sizes. A
+      // layout is itemized and shaped when it is made, which costs more
+      // than drawing it, and a user interface draws the same labels in
+      // every paint. A layout belongs to the thread that made it, as
+      // DirectWrite does not promise that two threads can use one at
+      // once. The cache is in two halves: when the newer one is full the
+      // older one goes, so what is in use stays and what is not leaves.
+      class layout_cache
+      {
+      public:
+
+         // See note 1.
+         static constexpr std::size_t max_size = 256;
+
+         struct laid_out
+         {
+            IDWriteTextLayout*   layout = nullptr;   // the caller releases
+            float                width = 0;
+            float                height = 0;
+         };
+
+         laid_out             get(font const& f, std::string_view utf8);
+
+      private:
+
+         struct entry
+         {
+            font              font_;      // keeps the format alive
+            std::thread::id   thread;
+            std::string       text;
+            laid_out          laid;
+         };
+
+         using map_type = std::unordered_map<std::size_t, entry>;
+
+         laid_out             make(font const& f, std::string_view utf8);
+         void                 keep(std::size_t h, entry&& e);
+         static void          drop(map_type& map);
+
+         std::mutex           _mutex;
+         map_type             _young;
+         map_type             _old;
+      };
+
+      // Notes
+      //
+      // 1. max_size, 256: the strings in each half. A console of nine
+      //    strips shows 100 to 200 labels that stay, and its level
+      //    readouts add new strings all the time. A half too small makes
+      //    the labels that stay be laid out again; each string kept costs
+      //    a layout object.
+
+      layout_cache::laid_out
+      layout_cache::make(font const& f, std::string_view utf8)
+      {
+         laid_out r;
+         auto wtext = d2d::to_utf16(utf8);
+         if (FAILED(d2d::dwrite_factory()->CreateTextLayout(
+               wtext.c_str(), UINT32(wtext.size()), f.impl()->format,
+               FLT_MAX, FLT_MAX, &r.layout)) || !r.layout)
+            return {};
+
+         DWRITE_TEXT_METRICS tm{};
+         r.layout->GetMetrics(&tm);
+         r.width = tm.widthIncludingTrailingWhitespace;
+         r.height = tm.height;
+         return r;
+      }
+
+      void layout_cache::drop(map_type& map)
+      {
+         for (auto& [h, e] : map)
+            release(e.laid.layout);
+         map.clear();
+      }
+
+      void layout_cache::keep(std::size_t h, entry&& e)
+      {
+         if (_young.size() >= max_size)
+         {
+            drop(_old);
+            _old.swap(_young);
+         }
+         auto const [i, added] = _young.try_emplace(h, std::move(e));
+         if (!added)
+         {
+            release(i->second.laid.layout);
+            i->second = std::move(e);
+         }
+      }
+
+      layout_cache::laid_out
+      layout_cache::get(font const& f, std::string_view utf8)
+      {
+         auto const* format = f.impl()->format;
+         auto const thread = std::this_thread::get_id();
+         auto h = std::hash<std::string_view>{}(utf8);
+         auto mix = [&h](std::size_t v)
+         {
+            h ^= v + 0x9e3779b9 + (h << 6) + (h >> 2);
+         };
+         mix(std::hash<void const*>{}(format));
+         mix(std::hash<std::thread::id>{}(thread));
+
+         auto same = [&](entry const& e)
+         {
+            return e.font_.impl()->format == format && e.thread == thread
+               && e.text == utf8;
+         };
+
+         std::lock_guard<std::mutex> lock(_mutex);
+         laid_out r;
+         if (auto i = _young.find(h); i != _young.end() && same(i->second))
+         {
+            r = i->second.laid;
+         }
+         else if (auto j = _old.find(h); j != _old.end() && same(j->second))
+         {
+            // Still in use: it moves to the newer half.
+            auto e = std::move(j->second);
+            _old.erase(j);
+            r = e.laid;
+            keep(h, std::move(e));
+         }
+         else
+         {
+            r = make(f, utf8);
+            if (r.layout)
+               keep(h, entry{f, thread, std::string{utf8}, r});
+         }
+         if (r.layout)
+            r.layout->AddRef();
+         return r;
+      }
+
+      // Never destroyed: see the factories in context.cpp.
+      layout_cache& layouts()
+      {
+         static auto* cache = new layout_cache;
+         return *cache;
+      }
    }
 
    void canvas::fill_text(std::string_view utf8, point p)
@@ -1676,19 +1771,15 @@ namespace cycfi::artist
       if (!fi || !fi->format || !t)
          return;
 
-      auto wtext = d2d::to_utf16(utf8);
-      IDWriteTextLayout* layout = nullptr;
-      if (FAILED(d2d::dwrite_factory()->CreateTextLayout(
-            wtext.c_str(), UINT32(wtext.size()), fi->format,
-            FLT_MAX, FLT_MAX, &layout)) || !layout)
+      auto const laid = layouts().get(_state->current().font, utf8);
+      auto* layout = laid.layout;
+      if (!layout)
          return;
 
-      DWRITE_TEXT_METRICS tm{};
-      layout->GetMetrics(&tm);
-
       point lb = p;
-      align_text(_state->current().text_align, lb, tm.widthIncludingTrailingWhitespace,
-         fi->ascent, fi->descent);
+      align_text(
+         _state->current().text_align, lb, laid.width
+       , fi->ascent, fi->descent);
 
       D2D1_POINT_2F org = D2D1::Point2F(lb.x, lb.y - fi->ascent);   // layout box top-left
 
@@ -1713,8 +1804,8 @@ namespace cycfi::artist
          auto pad = fi->size / 4;
          artist::rect bounds{
             org.x - pad, org.y - pad
-          , org.x + tm.widthIncludingTrailingWhitespace + pad
-          , org.y + tm.height + pad};
+          , org.x + laid.width + pad
+          , org.y + laid.height + pad};
          _state->composite_draw(*_context, bounds, paint);
       }
       else

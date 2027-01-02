@@ -13,6 +13,8 @@
 =============================================================================*/
 #include "test_support.hpp"
 #include <functional>
+#include <optional>
+#include <string>
 #include <type_traits>
 
 namespace
@@ -304,6 +306,39 @@ TEST_CASE("canvas text: copying a moved-from or default font", "[text]")
 #endif
 }
 
+TEST_CASE("canvas text: a copy of a font lasts past the font", "[text]")
+{
+   // A backend may share one face between a font and its copies. A copy,
+   // made or assigned, measures and draws as the font did once the font
+   // and the copies between are gone.
+   font const same{font_descr{"Open Sans", 21}};
+   auto const width = same.measure_text("MMMM");
+   std::optional<font> made;
+   font assigned;
+   {
+      font original{font_descr{"Open Sans", 21}};
+      font between{original};
+      made.emplace(between);
+      assigned = between;
+   }
+   CHECK(made->measure_text("MMMM") == width);
+   CHECK(assigned.measure_text("MMMM") == width);
+
+   image a{200, 60, 1};
+   render(a, [&](canvas& cnv)
+   {
+      cnv.font(*made);
+      cnv.fill_text("MMMM", 10, 40);
+   });
+   image b{200, 60, 1};
+   render(b, [&](canvas& cnv)
+   {
+      cnv.font(same);
+      cnv.fill_text("MMMM", 10, 40);
+   });
+   CHECK(text_box(a) == text_box(b));
+}
+
 // h | v is the int text_align takes, either way round, with no warning
 // about arithmetic between two enums: the test build compiles this file
 // with -Werror=deprecated-enum-enum-conversion where the compiler has it.
@@ -478,6 +513,36 @@ TEST_CASE("canvas text: a text drawn again follows its font", "[text]")
       CHECK(close_to(large.height(), 2 * small.height(), 3));
       CHECK(close_to(small.right, large.right, 3));
    }
+}
+
+TEST_CASE("canvas text: more texts than a backend keeps", "[text]")
+{
+   // A backend may keep what it worked out for so many texts, and let the
+   // older ones go as more come. A text let go, and one kept in use while
+   // a thousand others came, are drawn as they were the first time.
+   auto box_of = [](char const* utf8)
+   {
+      image img{200, 60, 1};
+      render(img, [&](canvas& cnv) { cnv.fill_text(utf8, 10, 40); });
+      return text_box(img);
+   };
+
+   auto const gone = box_of("Gone 0");
+   auto const kept = box_of("Kept");
+   {
+      image img{200, 60, 1};
+      render(img, [&](canvas& cnv)
+      {
+         for (int i = 0; i != 1000; ++i)
+         {
+            cnv.fill_text("Text " + std::to_string(i), 10, 40);
+            if (i % 100 == 0)
+               cnv.fill_text("Kept", 10, 40);
+         }
+      });
+   }
+   CHECK(box_of("Gone 0") == gone);
+   CHECK(box_of("Kept") == kept);
 }
 
 TEST_CASE("canvas text: where each alignment puts the point", "[text]")

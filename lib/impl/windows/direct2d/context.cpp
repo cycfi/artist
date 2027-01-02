@@ -74,6 +74,16 @@ namespace cycfi::artist::d2d
       return f;
    }
 
+   ID2D1Device* device_of(render_target& target)
+   {
+      device_context* dc = nullptr;
+      ID2D1Device* device = nullptr;
+      if (SUCCEEDED(target.QueryInterface(&dc)) && dc)
+         dc->GetDevice(&device);
+      release(dc);
+      return device;
+   }
+
    ////////////////////////////////////////////////////////////////////////////
    // Brushes
    ////////////////////////////////////////////////////////////////////////////

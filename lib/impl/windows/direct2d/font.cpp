@@ -281,14 +281,10 @@ namespace cycfi::artist
    }
 
    font::font(font const& rhs)
-    : _ptr(nullptr)
+    : _ptr(rhs._ptr)
    {
-      if (rhs._ptr)
-      {
-         _ptr = new font_impl(*rhs._ptr);
-         if (_ptr->format) _ptr->format->AddRef();
-         if (_ptr->face)   _ptr->face->AddRef();
-      }
+      if (_ptr)
+         ++_ptr->refs;
    }
 
    font::font(font&& rhs) noexcept
@@ -299,7 +295,7 @@ namespace cycfi::artist
 
    font::~font()
    {
-      if (_ptr)
+      if (_ptr && --_ptr->refs == 0)
       {
          d2d::release(_ptr->format);
          d2d::release(_ptr->face);

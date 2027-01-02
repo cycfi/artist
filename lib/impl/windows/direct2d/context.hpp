@@ -12,7 +12,9 @@
 #if !defined(ARTIST_D2D_CONTEXT_JUNE_7_2026)
 #define ARTIST_D2D_CONTEXT_JUNE_7_2026
 
+#include <algorithm>
 #include <functional>
+#include <vector>
 #include <windows.h>
 #include <artist/canvas.hpp>
 #include <d2d1.h>
@@ -102,6 +104,55 @@ namespace cycfi::artist::d2d
    };
 
    ////////////////////////////////////////////////////////////////////////////
+   // Gradient brushes, kept with the context so that they outlive the
+   // canvases made on it: a window's context lasts as long as its target,
+   // while a canvas lasts one paint. A gradient brush is a stop collection
+   // and a brush, two device objects per creation, and widgets ask for the
+   // same few theme gradients in every paint. They are keyed by their
+   // colour stops; the geometry (points, radii) is set on the kept brush.
+   // Small, with those in use towards the front, so lookups stay cheap.
+   ////////////////////////////////////////////////////////////////////////////
+   class gradient_cache
+   {
+   public:
+
+      // See note 1.
+      static constexpr std::size_t max_size = 16;
+
+      using stops_type = std::vector<canvas::color_stop>;
+
+      // The brush for these stops on this target, made by `make` if there
+      // is none yet. Owned by the cache: AddRef to keep.
+                        template <typename Make>
+      brush*            get(
+                           stops_type const& stops, bool linear, float start
+                         , render_target& target, Make&& make);
+
+      // Drop the brushes made for any target but this one.
+      void              keep_only(render_target* target);
+      void              clear()                   { keep_only(nullptr); }
+
+   private:
+
+      struct entry
+      {
+         stops_type     stops;
+         bool           linear;
+         float          start;      // radial_start, for radials
+         brush*         paint;
+         render_target* owner;
+      };
+
+      std::vector<entry> _entries;
+   };
+
+   // Notes
+   //
+   // 1. max_size, 16: a guess at how many distinct gradients one window's
+   //    theme uses, with room to spare. The cost of too few is a brush made
+   //    again; of too many, a longer search.
+
+   ////////////////////////////////////////////////////////////////////////////
    // context: the type behind `canvas_impl`. A thin holder of the active
    // render target plus the canvas state hook. Target lifetime/device-loss is
    // owned by whoever created the target (host or offscreen_image).
@@ -110,12 +161,18 @@ namespace cycfi::artist::d2d
    {
                         context() = default;
       explicit          context(render_target* target) : _target{target} {}
+                        ~context()                { _gradients.clear(); }
+
+                        context(context const&) = delete;
+      context&          operator=(context const&) = delete;
 
       render_target*    target() const            { return _target; }
-      void              target(render_target* t)  { _target = t; }
+      void              target(render_target* t);
 
       context_state*    state() const             { return _state; }
       void              state(context_state* s)   { _state = s; }
+
+      gradient_cache&   gradients()               { return _gradients; }
 
       // Called before each draw: an offscreen image restarts a draw that
       // reading its pixels ended.
@@ -126,7 +183,16 @@ namespace cycfi::artist::d2d
 
       render_target*    _target = nullptr;
       context_state*    _state = nullptr;
+      gradient_cache    _gradients;
    };
+
+   // A context that is given a target, the same one again included, starts
+   // with no kept device objects: whoever recreates a target says so here.
+   inline void context::target(render_target* t)
+   {
+      _gradients.clear();
+      _target = t;
+   }
 
    ////////////////////////////////////////////////////////////////////////////
    // offscreen_context: a compatible (in-memory) render target spun off the
@@ -160,6 +226,67 @@ namespace cycfi::artist::d2d
          ptr->Release();
          ptr = nullptr;
       }
+   }
+
+   // The device behind a target, if it has one, for the caller to release.
+   ID2D1Device* device_of(render_target& target);
+
+   template <typename Make>
+   inline brush* gradient_cache::get(
+      stops_type const& stops, bool linear, float start
+    , render_target& target, Make&& make)
+   {
+      auto same = [&](entry const& e)
+      {
+         auto same_stop = [](auto const& a, auto const& b)
+         {
+            return a.offset == b.offset && a.color.red == b.color.red
+               && a.color.green == b.color.green
+               && a.color.blue == b.color.blue
+               && a.color.alpha == b.color.alpha;
+         };
+         return e.owner == &target && e.linear == linear
+            && e.start == start
+            && std::equal(
+               e.stops.begin(), e.stops.end()
+             , stops.begin(), stops.end(), same_stop);
+      };
+
+      auto i = std::find_if(_entries.begin(), _entries.end(), same);
+      if (i == _entries.end())
+      {
+         if (_entries.size() == max_size)
+         {
+            release(_entries.back().paint);
+            _entries.pop_back();
+         }
+         // In the middle, so that it is not the next to go, nor ahead of
+         // those in use.
+         i = _entries.insert(
+            _entries.begin() + _entries.size() / 2
+          , {stops, linear, start, make(), &target});
+      }
+      else if (i != _entries.begin())
+      {
+         // One place forward: those in use gather at the front.
+         std::iter_swap(i, i - 1);
+         --i;
+      }
+      return i->paint;
+   }
+
+   inline void gradient_cache::keep_only(render_target* target)
+   {
+      auto foreign = [target](entry& e)
+      {
+         if (e.owner == target)
+            return false;
+         release(e.paint);
+         return true;
+      };
+      _entries.erase(
+         std::remove_if(_entries.begin(), _entries.end(), foreign)
+       , _entries.end());
    }
 
    brush* make_paint(color c, render_target& cnv);

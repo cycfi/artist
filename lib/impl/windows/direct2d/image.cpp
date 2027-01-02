@@ -29,22 +29,38 @@ namespace cycfi::artist
       ~image_impl()
       {
          d2d::release(_lock);
-         d2d::release(gpu);
+         invalidate_gpu();
          d2d::release(bitmap);
       }
 
-      // The device bitmap made from `bitmap` for the last render target that
-      // drew this image. Dropped whenever the pixels can change (a pixel lock,
-      // an offscreen draw) and whenever a different target asks: a device
-      // bitmap is only valid on the target that created it.
+      // The device bitmaps made from `bitmap`, one for each device that
+      // drew this image lately, most recent first. A device bitmap can be
+      // drawn only on targets of the device it was made on, and an image
+      // is often drawn in more than one window, each with a device of its
+      // own. All are dropped whenever the pixels can change (a pixel lock,
+      // an offscreen draw). The device is held, so that no other can take
+      // its address; a target that has no device is known by its own.
+      struct device_bitmap
+      {
+         ID2D1Bitmap*         bitmap;
+         ID2D1Device*         device;
+         ID2D1RenderTarget*   target;
+      };
+
+      // See note 1.
+      static constexpr std::size_t max_gpu = 4;
+
       void invalidate_gpu()
       {
-         d2d::release(gpu);
-         gpu_owner = nullptr;
+         for (auto& e : gpu)
+         {
+            d2d::release(e.bitmap);
+            d2d::release(e.device);
+         }
+         gpu.clear();
       }
 
-      ID2D1Bitmap*       gpu = nullptr;
-      ID2D1RenderTarget* gpu_owner = nullptr;
+      std::vector<device_bitmap> gpu;
 
       // A WIC bitmap render target holds the bitmap locked for writing between
       // BeginDraw and EndDraw, so Flush alone does not make the pixels
@@ -81,6 +97,13 @@ namespace cycfi::artist
       // units, bitmap_size() reports pixels, and this is the ratio between them.
       float             scale = 1.0f;
    };
+
+   // Notes
+   //
+   // 1. max_gpu, 4: how many devices an image keeps a bitmap for. Two are
+   //    in use where a plugin shows the same image in two windows; the
+   //    rest are spare. Each costs a copy of the image on its device, and
+   //    keeps a device whose window has closed until it is the oldest.
 
    namespace
    {
@@ -316,13 +339,38 @@ namespace cycfi::artist
          if (!p || !p->bitmap)
             return nullptr;
          p->suspend();
-         if (p->gpu && p->gpu_owner == &target)
-            return p->gpu;
-         p->invalidate_gpu();
-         if (FAILED(target.CreateBitmapFromWicBitmap(p->bitmap, &p->gpu)) || !p->gpu)
+
+         auto* device = device_of(target);
+         auto same = [&](image_impl::device_bitmap const& e)
+         {
+            return device? e.device == device
+               : !e.device && e.target == &target;
+         };
+         auto& gpu = p->gpu;
+         auto i = std::find_if(gpu.begin(), gpu.end(), same);
+         if (i != gpu.end())
+         {
+            release(device);
+            std::rotate(gpu.begin(), i, i + 1);   // most recent first
+            return gpu.front().bitmap;
+         }
+
+         bitmap* made = nullptr;
+         if (FAILED(target.CreateBitmapFromWicBitmap(p->bitmap, &made))
+            || !made)
+         {
+            release(device);
             return nullptr;
-         p->gpu_owner = &target;
-         return p->gpu;
+         }
+         if (gpu.size() == image_impl::max_gpu)
+         {
+            release(gpu.back().bitmap);
+            release(gpu.back().device);
+            gpu.pop_back();
+         }
+         gpu.insert(
+            gpu.begin(), {made, device, device? nullptr : &target});
+         return made;
       }
    }
 

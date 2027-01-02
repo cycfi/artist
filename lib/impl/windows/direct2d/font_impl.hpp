@@ -11,11 +11,14 @@
 #define ARTIST_D2D_FONT_IMPL_JUNE_7_2026
 
 #include "context.hpp"
+#include <atomic>
 #include <string>
 #include <string_view>
 
 namespace cycfi::artist
 {
+   // Shared by every copy of a font, and not changed once made: a canvas
+   // copies its font with each save, so a copy must cost no allocation.
    struct font_impl
    {
       IDWriteTextFormat*   format  = nullptr;   // for layout/draw
@@ -24,6 +27,7 @@ namespace cycfi::artist
       float                ascent  = 0;
       float                descent = 0;
       float                leading = 0;
+      std::atomic<long>    refs{1};             // the fonts that share this
    };
 
    namespace d2d
