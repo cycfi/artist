@@ -12,6 +12,9 @@
 =============================================================================*/
 #include "test_support.hpp"
 #include <artist/canvas_layer.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
 
 namespace
 {
@@ -294,6 +297,32 @@ TEST_CASE("canvas_layer: Accessors", "[canvas_layer]")
    }
 
    {
+      // A layer whose size is not whole pixels, 22.5 by 13.5 here, still
+      // has the canvas's pixels: as many down as across, on the canvas's
+      // grid. An edge on a whole pixel stays sharp when the layer is drawn,
+      // where a layer stretched to whole pixels blurs it.
+      image dst{extent{40, 40}, 1};
+      render(dst, [](canvas& cnv)
+      {
+         cnv.scale(0.5, 0.5);
+         canvas_layer layer{cnv, extent{45, 27}};
+         {
+            canvas lc{layer.context()};
+            lc.fill_style(red);
+            lc.fill_rect(rect{0, 0, 40, 20});
+         }
+         cnv.draw(layer, point{0, 0});
+      });
+
+#if !defined(ARTIST_RECORDING)
+      CHECK(near(pixel_at(dst, 19, 5), {255, 0, 0, 255}));
+      CHECK(clear(pixel_at(dst, 20, 5)));
+      CHECK(near(pixel_at(dst, 5, 9), {255, 0, 0, 255}));
+      CHECK(clear(pixel_at(dst, 5, 10)));
+#endif
+   }
+
+   {
       // context() and impl() hand out the backend's own handles.
       image dst{extent{20, 20}};
       render(dst, [](canvas& cnv)
@@ -383,6 +412,59 @@ TEST_CASE("canvas_layer: example figure", "[canvas_layer]")
 #endif
 }
 
+TEST_CASE("canvas_layer: thin lines survive a layer drawn small"
+   , "[canvas_layer]")
+{
+   // A layer drawn at less than half its size keeps each of its one pixel
+   // lines: every source pixel counts toward the one it shrinks into.
+   // Filtering that reads only the four nearest skips some of them.
+   float const w = 280, h = 40, scale = 0.45f;
+   int const lines = 36;
+   auto line_x = [](int i) { return 10.0f + 7 * i; };
+
+   image dst{extent{w, h}};
+   render(dst, [&](canvas& cnv)
+   {
+      cnv.fill_style(colors::white);
+      cnv.fill_rect(rect{0, 0, w, h});
+      canvas_layer layer{cnv, extent{w, h}};
+      {
+         canvas lc{layer.context()};
+         lc.fill_style(colors::white);
+         lc.fill_rect(rect{0, 0, w, h});
+         lc.fill_style(colors::black);
+         for (int i = 0; i != lines; ++i)
+            lc.fill_rect(rect{line_x(i), 0, line_x(i) + 1, h});
+      }
+      cnv.draw(layer, rect{0, 0, w * scale, h * scale});
+   });
+
+#if !defined(ARTIST_RECORDING)
+   // Each line darkens the pixels it shrinks into, where the next line
+   // (3.15 pixels on) does not reach.
+   int const y = int(h * scale / 2);
+   int lost = 0;
+   for (int i = 0; i != lines; ++i)
+   {
+      int const x = int((line_x(i) + 0.5f) * scale);
+      int darkest = 255;
+      for (int dx = -1; dx <= 1; ++dx)
+         darkest = std::min(darkest, pixel_at(dst, x + dx, y).r);
+      if (darkest > 255 - 60)
+      {
+         UNSCOPED_INFO("line " << i << " at x " << x << ": darkest "
+            << darkest);
+         ++lost;
+      }
+   }
+#if defined(ARTIST_SKIA)
+   CHECK_NOFAIL(lost == 0);   // Skia's linear filter skips them too: open
+#else
+   CHECK(lost == 0);
+#endif
+#endif
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // Behaviour under review, pinned so a change is visible. Neither case says
 // the behaviour is correct.
@@ -408,4 +490,43 @@ TEST_CASE("canvas_layer: current behaviour, degenerate size", "[canvas_layer]")
    CHECK_THROWS_AS(canvas_layer(cnv, extent{0, 0}), std::runtime_error);
    CHECK_THROWS(canvas_layer(cnv, extent{-5, 10}));
 #endif
+}
+
+TEST_CASE("canvas_layer: shadows in a layer not whole pixels", "[.][bench]")
+{
+   // As in Ascend's preview: a layer of 1286 by 727 under a small scale,
+   // 482.25 by 272.625 pixels, with panels that cast shadows. Timed against
+   // a layer of whole pixels: the fast shadows (shadow_test.cpp) are for
+   // both or neither.
+   auto time_of = [](extent size)
+   {
+      image dst{extent{600, 340}};
+      auto t0 = std::chrono::steady_clock::now();
+      {
+         offscreen_image ctx{dst};
+         canvas cnv{ctx.context()};
+         cnv.scale(0.375f, 0.375f);
+         canvas_layer layer{cnv, size};
+         for (int i = 0; i != 100; ++i)
+         {
+            canvas lc{layer.context()};
+            lc.shadow_style({4, 6}, 16, rgba(0, 0, 0, 128));
+            lc.fill_style(red);
+            float const x = 10.0f * (i % 50);
+            lc.add_round_rect(rect{x, x / 2, x + 400, x / 2 + 200}, 8);
+            lc.fill();
+         }
+         cnv.draw(layer);
+      }
+      (void) dst.pixels();
+      return std::chrono::duration<double, std::milli>(
+         std::chrono::steady_clock::now() - t0).count();
+   };
+
+   time_of({1288, 728});   // warm up
+   double const part = time_of({1286, 727});
+   double const whole = time_of({1288, 728});
+   std::printf("layer not whole pixels: %.1f ms, whole: %.1f ms\n"
+    , part, whole);
+   CHECK(part < 1.5 * whole);
 }

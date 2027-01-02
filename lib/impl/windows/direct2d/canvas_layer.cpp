@@ -19,6 +19,7 @@ namespace cycfi::artist
       // detail it will be shown at, as on the other backends.
       auto* target = cnv.impl()->target();
       D2D1_SIZE_U pixels = {};
+      float sx = 1, sy = 1;
       if (target)
       {
          // The canvas holds its transform until it draws, so the scale comes
@@ -26,19 +27,29 @@ namespace cycfi::artist
          auto m = cnv.transform();
          float dpi_x, dpi_y;
          target->GetDpi(&dpi_x, &dpi_y);
-         auto sx = float(std::hypot(m.a, m.b)) * dpi_x / 96;
-         auto sy = float(std::hypot(m.c, m.d)) * dpi_y / 96;
+         sx = std::max(float(std::hypot(m.a, m.b)) * dpi_x / 96, 1e-3f);
+         sy = std::max(float(std::hypot(m.c, m.d)) * dpi_y / 96, 1e-3f);
          pixels = D2D1::SizeU(
             UINT32(std::max(1.0f, std::ceil(size.x * sx)))
           , UINT32(std::max(1.0f, std::ceil(size.y * sy)))
          );
       }
+
+      // The pixels are rounded up, so the layer's DPI is kept at the scale
+      // rather than pixels over size: that way, a unit is as many pixels
+      // down as across (the fast shadows need that) and on the canvas's own
+      // pixel grid. The part of a pixel past the size is left out by draw.
       if (!target || !SUCCEEDED(target->CreateCompatibleRenderTarget(
-            D2D1::SizeF(size.x, size.y), pixels, &_impl->rt)))
+            D2D1::SizeF(pixels.width / sx, pixels.height / sy), pixels
+          , &_impl->rt)))
       {
          delete _impl;
          throw std::runtime_error{"artist direct2d backend: Failed to create canvas layer."};
       }
+      _impl->rt->SetDpi(96 * sx, 96 * sy);
+      _impl->used = {
+         size.x * sx / pixels.width, size.y * sy / pixels.height
+      };
       _impl->ctx.target(_impl->rt);
       _impl->size = size;
       _impl->rt->BeginDraw();

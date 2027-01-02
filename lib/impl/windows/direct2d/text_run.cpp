@@ -308,6 +308,7 @@ namespace cycfi::artist
       auto fi = _font.impl();
       if (!fi)
          return;
+      ctx->resume();
 
       auto m = ctx->state()? ctx->state()->current_matrix() : D2D1::Matrix3x2F::Identity();
       t->SetTransform(m);

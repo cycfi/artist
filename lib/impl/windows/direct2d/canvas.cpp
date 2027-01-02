@@ -18,6 +18,7 @@
 #include "context.hpp"
 #include "path_impl.hpp"
 #include "font_impl.hpp"
+#include <cmath>
 #include <variant>
 #include <stack>
 #include <mutex>
@@ -428,7 +429,9 @@ namespace cycfi::artist
       bool              _fill_stale = false;       // info changed under the brush (restore)
       bool              _stroke_stale = false;
 
-      brush*            gradient_paint(paint_info const& info, render_target& target);
+      brush*            gradient_paint(
+                           paint_info const& info, render_target& target
+                         , brush const* other);
       line_cap_enum     _style_cap = line_cap_enum::butt;   // what _stroke_style was built from
       join_enum         _style_join = join_enum::miter_join;
       float             _style_miter = 10;
@@ -455,7 +458,8 @@ namespace cycfi::artist
          _ctx->gradients().keep_only(_ctx->target());
    }
 
-   brush* canvas::canvas_state::gradient_paint(paint_info const& info, render_target& target)
+   brush* canvas::canvas_state::gradient_paint(
+      paint_info const& info, render_target& target, brush const* other)
    {
       auto const* lg = std::get_if<canvas::linear_gradient>(&info);
       auto const* rg = std::get_if<canvas::radial_gradient>(&info);
@@ -476,7 +480,7 @@ namespace cycfi::artist
          return lg? make_paint(*lg, target) : make_paint(*rg, target);
       };
       brush* const paint = _ctx
-         ? _ctx->gradients().get(stops, linear, start, target, make)
+         ? _ctx->gradients().get(stops, linear, start, target, other, make)
          : make();
 
       if (lg)
@@ -575,7 +579,8 @@ namespace cycfi::artist
          auto const& info = current().fill_info;
          _fill_solid = std::holds_alternative<color>(info);
          _fill_paint = _fill_solid?
-            make_paint(std::get<color>(info), target) : gradient_paint(info, target);
+            make_paint(std::get<color>(info), target)
+            : gradient_paint(info, target, _stroke_paint);
       }
       return _fill_paint;
    }
@@ -593,7 +598,8 @@ namespace cycfi::artist
          auto const& info = current().stroke_info;
          _stroke_solid = std::holds_alternative<color>(info);
          _stroke_paint = _stroke_solid?
-            make_paint(std::get<color>(info), target) : gradient_paint(info, target);
+            make_paint(std::get<color>(info), target)
+            : gradient_paint(info, target, _fill_paint);
       }
       return _stroke_paint;
    }
@@ -1325,6 +1331,7 @@ namespace cycfi::artist
 
    void canvas::begin_group(float opacity)
    {
+      _context->resume();
       _state->save();
       _state->do_group(opacity);
    }
@@ -1770,6 +1777,7 @@ namespace cycfi::artist
       auto t = _context->target();
       if (!fi || !fi->format || !t)
          return;
+      _context->resume();
 
       auto const laid = layouts().get(_state->current().font, utf8);
       auto* layout = laid.layout;
@@ -1822,6 +1830,7 @@ namespace cycfi::artist
       auto t = _context->target();
       if (!fi || !fi->face || !t)
          return;
+      _context->resume();
 
       auto cps = to_utf32(utf8);
       if (cps.empty())
@@ -1999,14 +2008,39 @@ namespace cycfi::artist
       impl->rt->GetBitmap(&bm);
       if (bm)
       {
+         // Only the part of the bitmap that the layer's size covers.
+         auto const bs = bm->GetSize();
+         auto const src = D2D1::RectF(
+            0, 0, bs.width * impl->used.x, bs.height * impl->used.y);
+         auto const to =
+            D2D1::RectF(dest.left, dest.top, dest.right, dest.bottom);
          auto paint = [&](render_target* t)
          {
-            t->DrawBitmap(
-               bm,
-               D2D1::RectF(dest.left, dest.top, dest.right, dest.bottom),
-               1.0f,
-               D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
-            );
+            // Plain linear reads the four nearest pixels for each one
+            // drawn: thin strokes drop out of a layer drawn at less than
+            // half its size. Multi-sample linear counts them all, but
+            // softens a layer drawn pixel for pixel: it is for shrinking.
+            D2D1_MATRIX_3X2_F m;
+            float dpi_x, dpi_y;
+            t->GetTransform(&m);
+            t->GetDpi(&dpi_x, &dpi_y);
+            auto const px = bm->GetPixelSize();
+            bool const shrinks =
+               dest.width() * std::hypot(m._11, m._12) * dpi_x / 96
+                  < px.width * impl->used.x - 0.5f
+               || dest.height() * std::hypot(m._21, m._22) * dpi_y / 96
+                  < px.height * impl->used.y - 0.5f;
+
+            device_context* dc = nullptr;
+            if (shrinks && SUCCEEDED(t->QueryInterface(&dc)) && dc)
+            {
+               dc->DrawBitmap(bm, &to, 1.0f,
+                  D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR, &src);
+               release(dc);
+               return;
+            }
+            t->DrawBitmap(bm, to, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
+             , src);
          };
 
          if (_state->shadow_visible())

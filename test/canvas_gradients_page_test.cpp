@@ -382,6 +382,29 @@ TEST_CASE("canvas gradients: Painting with a Gradient", "[gradients]")
       CHECK(redish(pixel_at(img, 50, 80)));     // the color, restored
 #endif
    }
+
+   {
+      // A fill and a stroke gradient with the same stops keep their own
+      // points: the fill runs across after a stroke that runs down.
+      image img{100, 100, 1};
+      render(img, [](canvas& cnv)
+      {
+         cnv.fill_style(ramp(0, 100));
+         canvas::linear_gradient down{0, 0, 0, 100};
+         down.add_color_stop(0, red);
+         down.add_color_stop(1, blue);
+         cnv.stroke_style(down);
+         cnv.line_width(2);
+         cnv.add_rect(10, 10, 80, 30);
+         cnv.fill_preserve();
+         cnv.stroke();
+         cnv.fill_rect(0, 60, 100, 40);
+      });
+#if !defined(ARTIST_RECORDING)
+      CHECK(ramp_at(img, 5, 80) < 0.2f);
+      CHECK(ramp_at(img, 95, 80) > 0.8f);
+#endif
+   }
 }
 
 TEST_CASE("canvas gradients: Coordinates", "[gradients]")

@@ -122,11 +122,14 @@ namespace cycfi::artist::d2d
       using stops_type = std::vector<canvas::color_stop>;
 
       // The brush for these stops on this target, made by `make` if there
-      // is none yet. Owned by the cache: AddRef to keep.
+      // is none yet, other than `other`: a brush held as the other paint
+      // is not shared, as its points are its own. Owned by the cache:
+      // AddRef to keep.
                         template <typename Make>
       brush*            get(
                            stops_type const& stops, bool linear, float start
-                         , render_target& target, Make&& make);
+                         , render_target& target, brush const* other
+                         , Make&& make);
 
       // Drop the brushes made for any target but this one.
       void              keep_only(render_target* target);
@@ -234,7 +237,7 @@ namespace cycfi::artist::d2d
    template <typename Make>
    inline brush* gradient_cache::get(
       stops_type const& stops, bool linear, float start
-    , render_target& target, Make&& make)
+    , render_target& target, brush const* other, Make&& make)
    {
       auto same = [&](entry const& e)
       {
@@ -246,7 +249,7 @@ namespace cycfi::artist::d2d
                && a.color.alpha == b.color.alpha;
          };
          return e.owner == &target && e.linear == linear
-            && e.start == start
+            && e.start == start && e.paint != other
             && std::equal(
                e.stops.begin(), e.stops.end()
              , stops.begin(), stops.end(), same_stop);
@@ -347,6 +350,8 @@ namespace cycfi::artist
       d2d::bitmap_render_target* rt = nullptr;
       d2d::context               ctx;
       extent                     size;
+      // The part of the bitmap, across and down, that size covers.
+      extent                     used = {1, 1};
       bool                       drawing = false;
    };
 }

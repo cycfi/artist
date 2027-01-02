@@ -9,6 +9,7 @@
    (each rasterizer anti-aliases differently) but the behaviour does not.
 =============================================================================*/
 #include "test_support.hpp"
+#include <artist/text_run.hpp>
 #include <array>
 #include <fstream>
 #include <type_traits>
@@ -330,6 +331,60 @@ TEST_CASE("Image: offscreen drawing reaches the image immediately", "[image]")
    p += 4 * (5 * int(during.bitmap_size().x) + 5);
    CHECK(p[3] == 255);
    CHECK(near(pixel_at(img, 5, 5), red));
+#endif
+}
+
+TEST_CASE("Image: text drawn after the pixels are read", "[image]")
+{
+   // Reading the pixels while the offscreen_image is alive lands what was
+   // drawn so far; drawing goes on after it. Text too: fill_text,
+   // stroke_text and a text_run, each in its own band, and a group.
+   image img{120, 90};
+   {
+      offscreen_image ctx{img};
+      canvas cnv{ctx.context()};
+      cnv.fill_style(colors::white);
+      cnv.fill_rect(0, 0, 120, 90);
+      REQUIRE(img.pixels() != nullptr);
+
+      cnv.font(font_descr{"Open Sans", 24});
+      cnv.fill_style(colors::black);
+      cnv.fill_text("MMM", {5, 25});
+      REQUIRE(img.pixels() != nullptr);
+
+      cnv.stroke_style(colors::black);
+      cnv.line_width(2);
+      cnv.stroke_text("MMM", {5, 55});
+      REQUIRE(img.pixels() != nullptr);
+
+      text_run run{font_descr{"Open Sans", 24}, "MMM"};
+      run.flow(120);
+      run.draw(cnv, {5, 85});
+      REQUIRE(img.pixels() != nullptr);
+
+      // A group begun now is a group: its fill lands at half strength.
+      {
+         auto g = cnv.new_group(0.5);
+         cnv.fill_rect(100, 0, 20, 10);
+      }
+   }
+
+#if !defined(ARTIST_RECORDING)
+   // The darkest pixel of a band: dark where its text reached the image.
+   auto darkest = [&](int y0, int y1)
+   {
+      int least = 255;
+      for (int y = y0; y != y1; ++y)
+      {
+         for (int x = 0; x != 120; ++x)
+            least = std::min(least, pixel_at(img, x, y).g);
+      }
+      return least;
+   };
+   CHECK(darkest(0, 30) < 100);     // fill_text
+   CHECK(darkest(30, 60) < 100);    // stroke_text
+   CHECK(darkest(60, 90) < 100);    // text_run
+   CHECK(std::abs(pixel_at(img, 110, 5).g - 128) < 8);   // the group
 #endif
 }
 

@@ -20,9 +20,33 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <dwrite_1.h>
 
 namespace cycfi::artist
 {
+   namespace
+   {
+      // Windows' own text rendering defaults, as on a machine whose
+      // ClearType was never tuned. The system's params follow the tuning
+      // of the display (the ClearType Text Tuner), so an image drawn with
+      // them differs from machine to machine.
+      void default_text_params(ID2D1RenderTarget* rt)
+      {
+         IDWriteFactory1* f1 = nullptr;
+         IDWriteRenderingParams1* params = nullptr;
+         auto hr = d2d::dwrite_factory()->QueryInterface(
+            __uuidof(IDWriteFactory1), reinterpret_cast<void**>(&f1));
+         if (SUCCEEDED(hr) && f1)
+            hr = f1->CreateCustomRenderingParams(
+               1.8f, 0.5f, 1.0f, 1.0f, DWRITE_PIXEL_GEOMETRY_RGB,
+               DWRITE_RENDERING_MODE_DEFAULT, &params);
+         if (SUCCEEDED(hr) && params)
+            rt->SetTextRenderingParams(params);
+         d2d::release(params);
+         d2d::release(f1);
+      }
+   }
+
    class image_impl
    {
    public:
@@ -506,6 +530,10 @@ namespace cycfi::artist
       float const sc = img.scale();
       if (sc > 0 && sc != 1.0f)
          _state->rt->SetDpi(96.0f * sc, 96.0f * sc);
+
+      // An image is the same on every machine: its text is drawn with the
+      // default params, not the display's. On screen, text keeps them.
+      default_text_params(_state->rt);
 
       // save_png and pixels() end and restart the draw through this while the
       // offscreen is alive, so drawing reaches the image immediately rather
